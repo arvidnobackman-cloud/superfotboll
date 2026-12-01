@@ -1,0 +1,1002 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Superfotboll">
+<meta name="theme-color" content="#0d3b1e">
+<title>Superfotboll</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="ikon-180.png">
+<link rel="icon" href="ikon-192.png">
+<style>
+  html, body { margin: 0; height: 100%; background: #10301b; overflow: hidden; color: #fff;
+    font-family: system-ui, -apple-system, Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  canvas { display: block; touch-action: none; }
+  .täcke { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(5, 25, 12, .82); text-align: center; z-index: 5; padding: 16px; }
+  .dold { display: none !important; }
+  h1 { font-size: 42px; margin: 0 0 4px; letter-spacing: 1px; }
+  h2 { font-size: 30px; margin: 0 0 8px; }
+  .under { color: #b9e6c9; margin-bottom: 14px; }
+  .knapprad { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .täcke button { font: inherit; font-size: 22px; font-weight: 800; border: none; border-radius: 18px; padding: 14px 26px;
+    cursor: pointer; background: #ffd23f; color: #0d3b1e; min-width: 130px; }
+  .täcke button.grå { background: #2e7a52; color: #fff; }
+  .resultat { font-size: 60px; font-weight: 900; margin: 6px 0; }
+  .liten { font-size: 15px; color: #b9e6c9; margin-top: 14px; }
+  #vänd { z-index: 20; background: #0d3b1e; font-size: 22px; }
+  #vänd .ikon { font-size: 70px; animation: vrid 1.6s infinite; }
+  @keyframes vrid { 50% { transform: rotate(90deg); } }
+  @media (orientation: landscape) { #vänd { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="plan"></canvas>
+
+<div class="täcke" id="meny">
+  <h1>⚽ Superfotboll</h1>
+  <div class="under">Du är <b style="color:#5aa9ff">Blåa Blixtarna</b> mot <b style="color:#ff6b6b">Röda Raketerna</b> · 7 mot 7</div>
+  <div class="knapprad">
+    <button data-nivå="1">Lätt</button>
+    <button data-nivå="2">Medel</button>
+    <button data-nivå="3">Svår</button>
+  </div>
+  <div class="liten" id="rekord"></div>
+  <div class="liten">Vänster tumme: spring 🕹️ · Höger tumme: skjut och passa</div>
+</div>
+
+<div class="täcke dold" id="paus">
+  <h2>⏸ Paus</h2>
+  <div class="knapprad"><button id="fortsätt">Fortsätt</button><button class="grå" id="avsluta">Avsluta</button></div>
+</div>
+
+<div class="täcke dold" id="slut">
+  <h2 id="slut-rubrik"></h2>
+  <div class="resultat" id="slut-resultat"></div>
+  <div class="under" id="slut-text"></div>
+  <div class="knapprad"><button id="igen">Spela igen</button><button class="grå" id="till-meny">Meny</button></div>
+</div>
+
+<div class="täcke" id="vänd"><div class="ikon">📱</div><p>Vänd mobilen på bredden!</p></div>
+
+<script>
+'use strict';
+// Superfotboll – 7 mot 7 på en arena med publik.
+// Du styr spelaren med den gula ringen. Matchen är 3 minuter.
+// Bollen kan gå ut: då blir det inkast, hörna eller utspark.
+
+// ===== Inställningar =====
+const L = 110, B = 70, MY = B / 2;       // planens längd, bredd och mitten
+const MÅLB = 16;                         // målets bredd
+const MATCHTID = 180;                    // sekunder
+const STEG = 1 / 120;                    // fysiken räknas 120 gånger i sekunden
+const FART = 10.5;                       // spelarnas fart
+const NIVÅER = {                         // datorlaget på olika nivåer
+  1: { fart: 0.76, tackla: 0.6, sikte: 0.55, mv: 0.55, tänk: 0.55 },
+  2: { fart: 0.90, tackla: 1.4, sikte: 0.75, mv: 0.70, tänk: 0.38 },
+  3: { fart: 1.00, tackla: 2.5, sikte: 0.90, mv: 0.82, tänk: 0.25 },
+};
+const TRÖJA = ['#2f7bff', '#e8343f'], BYXOR = ['#ffffff', '#1d1d1d'], STRUMPOR = ['#2f7bff', '#e8343f'];
+const MVTRÖJA = ['#7ed957', '#ff9f1c'];
+const LAGFÄRG = TRÖJA;
+const HUD = ['#cfa27c', '#8d5a3b', '#f1c9a5', '#5c3a24', '#e0ac85'];
+const HÅR = ['#2b1a10', '#6b3e1f', '#e3c16f', '#111', '#a0522d', '#d9d9d9'];
+
+const duk = document.getElementById('plan');
+const pen = duk.getContext('2d');
+const $ = id => document.getElementById(id);
+
+// ===== Läget i spelet =====
+let läge = 'meny';      // 'meny', 'avspark', 'spel', 'fast', 'mål', 'paus', 'slut'
+let nivå = NIVÅER[2], nivåNr = 2;
+let poäng = [0, 0], klocka = MATCHTID, väntTid = 0, målLag = 0, fastText = '', jubel = 0;
+let spelare = [], styrd = null, autoSpel = false;
+const boll = { x: L / 2, y: MY, z: 0, vx: 0, vy: 0, vz: 0, ägare: null, sparkadAv: null, passTill: null, senastLag: 0, skydd: 0, kollad: new Set() };
+let sparat = JSON.parse(localStorage.getItem('superfotboll') || '{"vinster":0,"oavgjort":0,"förluster":0}');
+
+// Startplatser för lag 0 (som anfaller åt höger). Lag 1 är spegelvänt.
+const UPPSTÄLLNING = [
+  { roll: 'mv', x: 3, y: MY, nr: 1 },
+  { roll: 'back', x: 20, y: MY - 12, nr: 2 },
+  { roll: 'back', x: 20, y: MY + 12, nr: 4 },
+  { roll: 'mitt', x: 37, y: MY - 21, nr: 7 },
+  { roll: 'mitt', x: 34, y: MY, nr: 10 },
+  { roll: 'mitt', x: 37, y: MY + 21, nr: 8 },
+  { roll: 'anfall', x: 49, y: MY, nr: 9 },
+];
+
+function skapaLag() {
+  spelare = [];
+  let i = 0;
+  for (const lag of [0, 1]) for (const u of UPPSTÄLLNING) {
+    const hx = lag === 0 ? u.x : L - u.x;
+    i++;
+    spelare.push({ lag, roll: u.roll, nr: u.nr, hx, hy: u.y, x: hx, y: u.y, vx: 0, vy: 0,
+      rx: lag === 0 ? 1 : -1, ry: 0, spärr: 0, tänk: Math.random() * 0.3, mvTid: 0, fast: false, fastTid: 0,
+      fas: Math.random() * 6, hud: HUD[(i * 7) % HUD.length], hår: HÅR[(i * 5) % HÅR.length] });
+  }
+}
+
+// Ställ upp för avspark. Laget som får avsparken har en spelare vid bollen.
+function avspark(lagMedBoll) {
+  for (const s of spelare) {
+    s.x = s.hx; s.y = s.hy; s.vx = s.vy = 0; s.spärr = 0; s.fast = false;
+    s.rx = s.lag === 0 ? 1 : -1; s.ry = 0;
+  }
+  boll.x = L / 2; boll.y = MY; boll.z = boll.vz = 0; boll.vx = boll.vy = 0; boll.sparkadAv = null;
+  const tar = spelare.find(s => s.lag === lagMedBoll && s.nr === 9);
+  tar.x = L / 2 + (lagMedBoll === 0 ? -1.5 : 1.5); tar.y = MY;
+  boll.ägare = tar; boll.senastLag = lagMedBoll;
+  if (!autoSpel) styrd = lagMedBoll === 0 ? tar : spelare.find(s => s.lag === 0 && s.nr === 9);
+  läge = 'avspark'; väntTid = 1.0;
+  vissla();
+}
+
+function nyMatch(n) {
+  nivåNr = n; nivå = NIVÅER[n];
+  poäng = [0, 0]; klocka = MATCHTID; jubel = 0;
+  skapaLag();
+  avspark(Math.random() < 0.5 ? 0 : 1);
+  visaTäcke(null);
+  publikSorl(true);
+}
+
+// ===== Ljud och vibration =====
+let ljudCtx = null, brus = null, sorl = null;
+function startaLjud() {
+  if (ljudCtx) return;
+  try {
+    ljudCtx = new (window.AudioContext || window.webkitAudioContext)();
+    // Brus som låter som publik
+    brus = ljudCtx.createBuffer(1, ljudCtx.sampleRate * 2, ljudCtx.sampleRate);
+    const d = brus.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  } catch (e) { ljudCtx = null; }
+}
+function pipa(frek, tid, typ = 'sine', vol = 0.2) {
+  if (!ljudCtx) return;
+  try {
+    const o = ljudCtx.createOscillator(), g = ljudCtx.createGain(), t = ljudCtx.currentTime;
+    o.type = typ; o.frequency.value = frek;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + tid);
+    o.connect(g); g.connect(ljudCtx.destination); o.start(t); o.stop(t + tid);
+  } catch (e) {}
+}
+function vissla(lång) { pipa(2400, 0.12, 'sine', 0.12); setTimeout(() => pipa(2400, lång ? 0.5 : 0.2, 'sine', 0.12), 160); }
+const sparkLjud = styrka => pipa(140 + styrka * 4, 0.09, 'triangle', 0.25);
+function publikLjud(vol, tid, frek = 900) {
+  if (!ljudCtx || !brus) return null;
+  try {
+    const k = ljudCtx.createBufferSource(), f = ljudCtx.createBiquadFilter(), g = ljudCtx.createGain(), t = ljudCtx.currentTime;
+    k.buffer = brus; k.loop = true;
+    f.type = 'bandpass'; f.frequency.value = frek; f.Q.value = 0.6;
+    k.connect(f); f.connect(g); g.connect(ljudCtx.destination);
+    if (tid) {   // Jubel som växer och tonar ut
+      g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.001, t + tid);
+      k.start(t); k.stop(t + tid);
+    } else { g.gain.value = vol; k.start(t); }
+    return k;
+  } catch (e) { return null; }
+}
+function publikSorl(på) {
+  if (sorl) { try { sorl.stop(); } catch (e) {} sorl = null; }
+  if (på) sorl = publikLjud(0.035, 0, 500);
+}
+function vibrera(ms) { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} }
+
+// ===== Hjälpfunktioner =====
+const avst = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const klämma = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const motståndarMålX = lag => lag === 0 ? L : 0;
+const egetMålX = lag => lag === 0 ? 0 : L;
+const lagkamrater = s => spelare.filter(x => x.lag === s.lag && x !== s);
+const motståndare = s => spelare.filter(x => x.lag !== s.lag);
+
+// ===== Sparka bollen =====
+function sparka(s, dx, dy, fart, lyft = 0) {
+  const l = Math.hypot(dx, dy) || 1;
+  boll.ägare = null;
+  boll.vx = dx / l * fart; boll.vy = dy / l * fart; boll.vz = lyft;
+  boll.x = s.x + dx / l * 1.5; boll.y = s.y + dy / l * 1.5;
+  boll.sparkadAv = s; boll.senastLag = s.lag; boll.kollad.clear(); boll.passTill = null;
+  s.spärr = 0.35;
+  sparkLjud(fart);
+}
+
+function skjut(s, kraft) {   // kraft 0..1
+  const målX = motståndarMålX(s.lag);
+  let dx, dy;
+  const sikte = s.lag === 0 && !autoSpel ? 0.8 : nivå.sikte;
+  if (s === styrd && !autoSpel && (joy.x || joy.y)) {
+    // Spelaren siktar själv. Siktar man ungefär mot målet hjälper spelet lite.
+    dx = joy.x; dy = joy.y;
+    const mot = { x: målX - s.x, y: MY - s.y };
+    const vinkel = Math.acos(klämma((dx * mot.x + dy * mot.y) / (Math.hypot(dx, dy) * Math.hypot(mot.x, mot.y)), -1, 1));
+    if (vinkel < 0.6) {
+      const måly = MY + klämma((s.y + dy / Math.abs(dx || 1) * Math.abs(målX - s.x)) - MY, -MÅLB / 2 + 1.5, MÅLB / 2 - 1.5);
+      dx = målX - s.x; dy = måly - s.y;
+    }
+  } else {
+    // Sikta på ett hörn av målet, med lite miss beroende på hur bra man är
+    const hörn = (Math.random() < 0.5 ? -1 : 1) * (MÅLB / 2 - 2);
+    const miss = (Math.random() - 0.5) * (1 - sikte) * 22;
+    dx = målX - s.x; dy = MY + hörn + miss - s.y;
+  }
+  sparka(s, dx, dy, 30 + kraft * 32, 3 + kraft * 7);
+}
+
+function passa(s, riktX, riktY) {
+  const kamrater = lagkamrater(s).filter(k => k.roll !== 'mv');
+  let bäst = null, bästPoäng = -1e9;
+  for (const k of kamrater) {
+    const dx = k.x - s.x, dy = k.y - s.y, d = Math.hypot(dx, dy) || 1;
+    let p = -Math.abs(d - 18) * 0.5;                                                               // lagom långt är bäst
+    if (riktX || riktY) p += (dx * riktX + dy * riktY) / (d * Math.hypot(riktX, riktY)) * 30;   // åt det hållet man drar
+    else p += (k.x - s.x) * (s.lag === 0 ? 0.4 : -0.4);                                            // annars framåt
+    // Undvik passningar som går nära en motståndare
+    for (const m of motståndare(s)) {
+      const t = klämma(((m.x - s.x) * dx + (m.y - s.y) * dy) / (d * d), 0, 1);
+      const nära = Math.hypot(s.x + dx * t - m.x, s.y + dy * t - m.y);
+      if (nära < 3) p -= (3 - nära) * 8;
+    }
+    if (p > bästPoäng) { bästPoäng = p; bäst = k; }
+  }
+  if (!bäst) return;
+  const d = avst(s, bäst);
+  const fart = klämma(16 + d * 0.9, 20, 44);
+  const tid = d / fart;
+  // Passa dit kamraten är på väg
+  sparka(s, bäst.x + bäst.vx * tid * 0.8 - s.x, bäst.y + bäst.vy * tid * 0.8 - s.y, fart, d > 28 ? 7 : 1.5);
+  boll.passTill = bäst;
+}
+
+function tackla(s) {
+  const ä = boll.ägare;
+  if (!ä || ä.lag === s.lag || ä.fast || boll.skydd > 0) return false;
+  if (avst(s, ä) > 2.6) return false;
+  boll.ägare = s; boll.senastLag = s.lag; boll.skydd = 0.6; ä.spärr = 0.7; s.spärr = 0;
+  ä.vx *= 0.3; ä.vy *= 0.3;
+  pipa(220, 0.08, 'square', 0.15);
+  return true;
+}
+
+// ===== Datorn tänker (styr alla spelare utom den du styr) =====
+function datorStyr(s, dt) {
+  const n = s.lag === 1 || autoSpel ? nivå : NIVÅER[2];
+  const fart = FART * (s.lag === 1 ? nivå.fart : 0.95);
+  const fram = s.lag === 0 ? 1 : -1;
+  const ä = boll.ägare;
+  const vårBoll = ä && ä.lag === s.lag;
+  let mx = s.hx, my = s.hy, f = fart;
+
+  if (s.roll === 'mv') return målvakt(s, dt, fart, n);
+
+  if (ä === s) {
+    if (s.fast) {                                   // Inkast eller hörna: vänta lite och slå in bollen
+      s.mvTid += dt;
+      if (s.mvTid > 0.8) { s.mvTid = 0; passa(s, fram, fastText === 'Hörna!' ? (MY - s.y) / 20 : 0); }
+      return;
+    }
+    // Jag har bollen: spring mot målet, skjut eller passa
+    const målX = motståndarMålX(s.lag);
+    const närmast = motståndare(s).filter(m => m.roll !== 'mv').reduce((a, m) => avst(m, s) < avst(a, s) ? m : a);
+    const dm = Math.abs(målX - s.x);
+    mx = målX; my = MY + klämma(s.y - MY, -10, 10);
+    if (avst(närmast, s) < 7) my += (s.y > närmast.y ? 1 : -1) * 10;   // gå runt
+    f = fart * 0.92;
+    s.tänk -= dt;
+    if (s.tänk <= 0) {
+      s.tänk = n.tänk * (0.7 + Math.random() * 0.6);
+      if (dm < 28 && Math.abs(s.y - MY) < 22 && Math.random() < 0.75) skjut(s, 0.6 + Math.random() * 0.4);
+      else if (dm < 40 && Math.abs(s.y - MY) < 16 && Math.random() < 0.2) skjut(s, 1);   // långskott
+      else if (avst(närmast, s) < 4.5 && Math.random() < 0.55) passa(s, fram, 0);
+      else if (Math.random() < 0.08) passa(s, fram, 0);
+    }
+  } else if (vårBoll) {
+    // Kompisen har bollen: spring framåt och bli spelbar
+    const skift = { back: 12, mitt: 22, anfall: 30 }[s.roll];
+    mx = s.hx + fram * skift;
+    my = s.hy + (boll.y - MY) * 0.25;
+    if (ä.fast && fastText === 'Hörna!') {           // hörna: in i straffområdet
+      mx = motståndarMålX(s.lag) - fram * (6 + (s.nr % 3) * 5);
+      my = MY + ((s.nr % 4) - 1.5) * 5;
+      if (s.roll === 'back') mx = L / 2 + fram * 10;
+    }
+    if (avst(s, ä) < 9) my += (s.y > ä.y ? 1 : -1) * 8;
+  } else {
+    // Vi har inte bollen. Den som är närmast jagar den, nästa täcker, de andra försvarar.
+    const [jagare, tvåa] = närmastBollen(s.lag);
+    if (s === jagare || (boll.passTill === s && !ä)) {
+      const t = ä ? 0.15 : klämma(avst(s, boll) / 30, 0, 0.6);
+      mx = boll.x + boll.vx * t; my = boll.y + boll.vy * t;
+      if (ä && avst(s, ä) < 2.2 && Math.random() < n.tackla * dt * (s.lag === 0 ? 0.7 : 1)) tackla(s);
+    } else if (s === tvåa && ä && Math.abs(boll.x - egetMålX(s.lag)) < L * 0.55) {
+      // Ställ dig mellan bollen och målet
+      mx = boll.x + (egetMålX(s.lag) - boll.x) * 0.3; my = boll.y + (MY - boll.y) * 0.3;
+    } else if (s.roll === 'back') {
+      mx = egetMålX(s.lag) + fram * klämma(Math.abs(boll.x - egetMålX(s.lag)) * 0.45, 9, 34);
+      my = s.hy + (boll.y - MY) * 0.4;
+    } else {
+      const bak = s.roll === 'mitt' ? 0.4 : 0.25;
+      mx = s.hx + (boll.x - s.hx) * bak;
+      my = s.hy + (boll.y - s.hy) * 0.3;
+    }
+  }
+  spring(s, klämma(mx, 2, L - 2), klämma(my, 2, B - 2), f, dt);
+}
+
+function närmastBollen(lag) {
+  let a = null, b = null, da = 1e9, db = 1e9;
+  for (const s of spelare) {
+    if (s.lag !== lag || s.roll === 'mv') continue;
+    const d = avst(s, boll) - (s === styrd ? 3 : 0);
+    if (d < da) { b = a; db = da; a = s; da = d; } else if (d < db) { b = s; db = d; }
+  }
+  return [a, b];
+}
+
+function spring(s, mx, my, fart, dt) {
+  const dx = mx - s.x, dy = my - s.y, d = Math.hypot(dx, dy);
+  let tx = 0, ty = 0;
+  if (d > 0.4) { const v = Math.min(fart, d * 3); tx = dx / d * v; ty = dy / d * v; }
+  const a = Math.min(1, dt * 7);
+  s.vx += (tx - s.vx) * a; s.vy += (ty - s.vy) * a;
+}
+
+function målvakt(s, dt, fart, n) {
+  const målX = egetMålX(s.lag), fram = s.lag === 0 ? 1 : -1;
+  if (boll.ägare === s) {
+    // Målvakten har bollen: vänta lite och passa ut
+    s.mvTid += dt;
+    if (!s.fast) spring(s, målX + fram * 3, MY, fart, dt);
+    if (s.mvTid > (s.fast ? 1.0 : 0.9)) { s.mvTid = 0; passa(s, fram, 0); }
+    return;
+  }
+  s.mvTid = 0;
+  const bollNära = Math.abs(boll.x - målX) < 22;
+  const ut = bollNära ? klämma(4 - Math.abs(boll.x - målX) * 0.05, 2, 4) : 2.5;
+  const my = klämma(MY + (boll.y - MY) * 0.6, MY - MÅLB / 2 + 0.5, MY + MÅLB / 2 - 0.5);
+  // Lös boll nära målet: rusa ut och ta den
+  if (!boll.ägare && Math.abs(boll.x - målX) < 12 && Math.abs(boll.y - MY) < 14 && Math.hypot(boll.vx, boll.vy) < 12) {
+    spring(s, boll.x, boll.y, fart * 1.1, dt);
+  } else spring(s, målX + fram * ut, my, fart * 1.15, dt);
+  // Räddning: skott på väg mot målet som kommer nära
+  const räckvidd = 2.2 + n.mv * 1.6;
+  const mot = (boll.vx * -fram) > 5;
+  if (!boll.ägare && mot && avst(s, boll) < räckvidd && !boll.kollad.has(s)) {
+    boll.kollad.add(s);
+    const fart2 = Math.hypot(boll.vx, boll.vy);
+    const chans = (s.lag === 0 && !autoSpel ? 0.72 : n.mv) * klämma(1.35 - fart2 / 70, 0.35, 1);
+    if (Math.random() < chans) {
+      boll.senastLag = s.lag;
+      if (fart2 < 40 || Math.random() < 0.5) { boll.ägare = s; boll.vx = boll.vy = 0; boll.z = boll.vz = 0; pipa(300, 0.1, 'triangle', 0.2); }
+      else { boll.vx = Math.abs(boll.vx) * 0.45 * fram; boll.vy = (Math.random() - 0.5) * 30; boll.vz = 4; sparkLjud(20); }
+    }
+  }
+}
+
+// ===== Styrning =====
+const joy = { x: 0, y: 0, id: null, sx: 0, sy: 0 };   // joysticken
+const knapp = { skjut: { id: null, tid: 0 }, passa: { id: null } };
+const tangenter = new Set();
+
+function knappPlats() {
+  const r = Math.min(H * 0.13, 58);
+  return {
+    skjut: { x: W - r * 1.6, y: H - r * 1.6, r },
+    passa: { x: W - r * 3.9, y: H - r * 1.0, r: r * 0.78 },
+    paus: { x: 30, y: 26, r: 20 },
+  };
+}
+
+duk.addEventListener('pointerdown', e => {
+  startaLjud();
+  if (läge === 'meny' || läge === 'slut' || läge === 'paus') return;
+  const k = knappPlats();
+  const x = e.clientX, y = e.clientY;
+  if (Math.hypot(x - k.paus.x, y - k.paus.y) < 30) { pausa(); return; }
+  if (Math.hypot(x - k.skjut.x, y - k.skjut.y) < k.skjut.r * 1.25) { knapp.skjut.id = e.pointerId; knapp.skjut.tid = 0; skjutNer(); return; }
+  if (Math.hypot(x - k.passa.x, y - k.passa.y) < k.passa.r * 1.35) { knapp.passa.id = e.pointerId; passaNer(); return; }
+  if (x < W * 0.55 && joy.id === null) { joy.id = e.pointerId; joy.sx = x; joy.sy = y; joy.x = joy.y = 0; }
+});
+duk.addEventListener('pointermove', e => {
+  if (e.pointerId !== joy.id) return;
+  const max = Math.min(H * 0.12, 55);
+  let dx = e.clientX - joy.sx, dy = e.clientY - joy.sy;
+  const d = Math.hypot(dx, dy);
+  if (d > max) { joy.sx += dx * (1 - max / d); joy.sy += dy * (1 - max / d); dx = e.clientX - joy.sx; dy = e.clientY - joy.sy; }  // joysticken följer med
+  const l = Math.hypot(dx, dy);
+  if (l < 6) { joy.x = joy.y = 0; return; }
+  const styrka = Math.min(1, l / max);
+  joy.x = dx / l * styrka; joy.y = dy / l * styrka;
+});
+function pekareUpp(e) {
+  if (e.pointerId === joy.id) { joy.id = null; joy.x = joy.y = 0; }
+  if (e.pointerId === knapp.skjut.id) { knapp.skjut.id = null; skjutUpp(); }
+  if (e.pointerId === knapp.passa.id) knapp.passa.id = null;
+}
+duk.addEventListener('pointerup', pekareUpp);
+duk.addEventListener('pointercancel', pekareUpp);
+
+// Tangentbord på datorn: piltangenter/WASD, mellanslag = skjut, X = passa
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  startaLjud();
+  tangenter.add(e.key.toLowerCase());
+  if (läge === 'meny' || läge === 'slut') return;
+  if (e.key === ' ') { knapp.skjut.id = 'tangent'; knapp.skjut.tid = 0; skjutNer(); }
+  if (e.key.toLowerCase() === 'x') passaNer();
+  if (e.key === 'Escape') pausa();
+});
+addEventListener('keyup', e => {
+  tangenter.delete(e.key.toLowerCase());
+  if (e.key === ' ' && knapp.skjut.id === 'tangent') { knapp.skjut.id = null; skjutUpp(); }
+});
+function tangentJoy() {
+  if (joy.id !== null) return;
+  const t = k => tangenter.has(k);
+  const x = (t('arrowright') || t('d') ? 1 : 0) - (t('arrowleft') || t('a') ? 1 : 0);
+  const y = (t('arrowdown') || t('s') ? 1 : 0) - (t('arrowup') || t('w') ? 1 : 0);
+  const l = Math.hypot(x, y) || 1;
+  joy.x = x / l; joy.y = y / l;
+}
+
+const harBollen = () => styrd && boll.ägare === styrd;
+// Skjut-knappen: har du bollen laddar du skottet (håll in). Annars tacklar du.
+function skjutNer() {
+  if (läge !== 'spel' || !styrd) return;
+  if (!harBollen()) { tackla(styrd); knapp.skjut.id = null; }
+}
+function skjutUpp() {
+  if (läge === 'spel' && harBollen()) {
+    if (styrd.fast) {   // Inkast/hörna: skjut-knappen slår en lång boll in mot målet
+      const fram = styrd.lag === 0 ? 1 : -1;
+      passa(styrd, joy.x || fram, joy.y || (MY - styrd.y) / 30);
+    } else skjut(styrd, klämma(knapp.skjut.tid / 0.7, 0.15, 1));
+  }
+  knapp.skjut.tid = 0;
+}
+// Passa-knappen: har du bollen passar du. Annars byter du spelare.
+function passaNer() {
+  if (läge !== 'spel' || !styrd) return;
+  if (harBollen()) passa(styrd, joy.x, joy.y);
+  else {
+    const n = spelare.filter(s => s.lag === 0 && s.roll !== 'mv' && s !== styrd).reduce((a, s) => avst(s, boll) < avst(a, boll) ? s : a);
+    styrd = n; pipa(700, 0.05, 'square', 0.08);
+  }
+}
+
+// ===== Ett steg i fysiken =====
+function tick(dt) {
+  jubel = Math.max(0, jubel - dt);
+  boll.skydd = Math.max(0, boll.skydd - dt);   // den som just fått bollen kan inte tacklas direkt
+  if (läge === 'avspark' || läge === 'fast') {
+    väntTid -= dt;
+    if (väntTid <= 0) läge = 'spel';
+    return;
+  }
+  if (läge === 'mål') {
+    väntTid -= dt;
+    flyttaBoll(dt);
+    if (väntTid <= 0) { if (klocka <= 0) slutet(); else avspark(målLag === 0 ? 1 : 0); }
+    return;
+  }
+  if (läge !== 'spel') return;
+
+  klocka -= dt;
+  if (klocka <= 0) { klocka = 0; slutet(); return; }
+  if (knapp.skjut.id !== null) knapp.skjut.tid += dt;
+
+  // Byt automatiskt till den som får bollen i ditt lag
+  if (!autoSpel) {
+    if (boll.ägare && boll.ägare.lag === 0 && boll.ägare.roll !== 'mv') styrd = boll.ägare;
+    else if (!boll.ägare || boll.ägare.lag === 1) {
+      const n = närmastBollen(0)[0];
+      if (n !== styrd && avst(n, boll) < avst(styrd, boll) - 8) styrd = n;
+    }
+    // Står du med bollen vid ett inkast för länge slår spelet in den åt dig
+    if (styrd.fast && boll.ägare === styrd) { styrd.fastTid += dt; if (styrd.fastTid > 6) passa(styrd, 0, 0); }
+  }
+
+  tangentJoy();
+  for (const s of spelare) {
+    if (s.fast && boll.ägare !== s) s.fast = false;
+    s.spärr = Math.max(0, s.spärr - dt);
+    if (s === styrd && !autoSpel) {
+      const f = FART * (harBollen() ? 0.93 : 1);
+      const a = Math.min(1, dt * 10);
+      s.vx += (joy.x * f - s.vx) * a; s.vy += (joy.y * f - s.vy) * a;
+      if (s.fast && (joy.x || joy.y)) { const l = Math.hypot(joy.x, joy.y); s.rx = joy.x / l; s.ry = joy.y / l; }   // sikta
+    } else datorStyr(s, dt);
+    if (s.fast) { s.vx = s.vy = 0; }
+  }
+  for (const s of spelare) {
+    s.x += s.vx * dt; s.y += s.vy * dt;
+    const v = Math.hypot(s.vx, s.vy);
+    if (v > 1) { s.rx = s.vx / v; s.ry = s.vy / v; }
+    s.fas += v * dt * 1.25;
+    if (!s.fast) { s.x = klämma(s.x, 0.8, L - 0.8); s.y = klämma(s.y, 0.8, B - 0.8); }
+  }
+  // Spelare knuffar undan varandra lite
+  for (let i = 0; i < spelare.length; i++) for (let j = i + 1; j < spelare.length; j++) {
+    const a = spelare[i], b = spelare[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d > 0 && d < 1.8) {
+      const p = (1.8 - d) / 2 / d;
+      if (!a.fast) { a.x -= dx * p; a.y -= dy * p; }
+      if (!b.fast) { b.x += dx * p; b.y += dy * p; }
+    }
+  }
+  // Vid inkast och hörna måste motståndarna stå en bit bort
+  const ä = boll.ägare;
+  if (ä && ä.fast) for (const s of motståndare(ä)) {
+    const dx = s.x - boll.x, dy = s.y - boll.y, d = Math.hypot(dx, dy) || 1;
+    if (d < 7) { s.x = klämma(boll.x + dx / d * 7, 0.8, L - 0.8); s.y = klämma(boll.y + dy / d * 7, 0.8, B - 0.8); }
+  }
+  flyttaBoll(dt);
+  taBollen();
+}
+
+function flyttaBoll(dt) {
+  const ä = boll.ägare;
+  if (ä) {
+    // Bollen ligger framför fötterna när man dribblar
+    boll.x = ä.x + ä.rx * 1.3; boll.y = ä.y + ä.ry * 1.3; boll.z = 0; boll.vz = 0;
+    boll.vx = ä.vx; boll.vy = ä.vy;
+    if (Math.abs(boll.y - MY) > MÅLB / 2) boll.x = klämma(boll.x, 0.5, L - 0.5);
+    boll.y = klämma(boll.y, 0.5, B - 0.5);
+    // Dribblar man in bollen i mål räknas det också
+    if (läge === 'spel' && (boll.x < 0 || boll.x > L) && Math.abs(boll.y - MY) < MÅLB / 2 - 0.4) {
+      boll.ägare = null; boll.vx = ä.rx * 8; boll.vy = ä.ry * 8;
+      mål(boll.x < 0 ? 1 : 0);
+    }
+  } else {
+    for (let i = 0; i < 2; i++) {
+      boll.x += boll.vx * dt / 2; boll.y += boll.vy * dt / 2;
+      linjer();
+      if (boll.ägare) return;
+    }
+    const friktion = Math.exp(-(boll.z > 0.05 ? 0.35 : 0.9) * dt);
+    boll.vx *= friktion; boll.vy *= friktion;
+    if (Math.hypot(boll.vx, boll.vy) < 0.3) boll.vx = boll.vy = 0;
+    // Bollen i luften (studsar)
+    boll.vz -= 30 * dt; boll.z += boll.vz * dt;
+    if (boll.z < 0) { boll.z = 0; boll.vz = boll.vz < -3 ? -boll.vz * 0.45 : 0; }
+  }
+}
+
+// Kolla om bollen går in i mål eller ut över en linje
+function linjer() {
+  const iMålet = Math.abs(boll.y - MY) < MÅLB / 2 - 0.4;
+  if (boll.x < 0 || boll.x > L) {
+    if (iMålet) {
+      if (läge === 'spel') { mål(boll.x < 0 ? 1 : 0); return; }
+      // Nätet tar emot bollen
+      if (boll.x < -3) { boll.x = -3; boll.vx = 0; boll.vy *= 0.3; }
+      if (boll.x > L + 3) { boll.x = L + 3; boll.vx = 0; boll.vy *= 0.3; }
+      boll.y = klämma(boll.y, MY - MÅLB / 2 + 0.5, MY + MÅLB / 2 - 0.5);
+      return;
+    }
+    if (läge === 'spel') bollUt(boll.x < 0 ? 0 : L, 'mållinje');
+    else { boll.x = klämma(boll.x, -2, L + 2); boll.vx = 0; }
+    return;
+  }
+  if (boll.y < 0 || boll.y > B) {
+    if (läge === 'spel') bollUt(boll.y < 0 ? 0 : B, 'sidlinje');
+    else { boll.y = klämma(boll.y, -2, B + 2); boll.vy = 0; }
+  }
+}
+
+function bollUt(linje, typ) {
+  let lag, x, y, tar;
+  if (typ === 'sidlinje') {
+    lag = 1 - boll.senastLag;
+    x = klämma(boll.x, 2, L - 2); y = linje === 0 ? 0.8 : B - 0.8;
+    fastText = 'Inkast';
+  } else {
+    const försvar = egetMålX(0) === linje ? 0 : 1;
+    if (boll.senastLag === försvar) {             // försvaret rörde bollen sist: hörna!
+      lag = 1 - försvar;
+      x = linje === 0 ? 0.8 : L - 0.8; y = boll.y < MY ? 0.8 : B - 0.8;
+      fastText = 'Hörna!';
+    } else {                                      // anfallet rörde den sist: utspark
+      lag = försvar;
+      x = linje === 0 ? 6 : L - 6; y = MY;
+      fastText = 'Utspark';
+      tar = spelare.find(s => s.lag === lag && s.roll === 'mv');
+    }
+  }
+  if (!tar) tar = spelare.filter(s => s.lag === lag && s.roll !== 'mv').reduce((a, s) => Math.hypot(s.x - x, s.y - y) < Math.hypot(a.x - x, a.y - y) ? s : a);
+  tar.x = x; tar.y = y; tar.vx = tar.vy = 0; tar.fast = true; tar.fastTid = 0; tar.mvTid = 0;
+  // Titta in mot planen
+  if (typ === 'sidlinje') { tar.rx = 0; tar.ry = y < MY ? 1 : -1; }
+  else { const dx = (L / 2) - x, dy = MY - y, l = Math.hypot(dx, dy) || 1; tar.rx = dx / l; tar.ry = dy / l; }
+  boll.ägare = tar; boll.vx = boll.vy = boll.vz = boll.z = 0; boll.senastLag = lag; boll.passTill = null;
+  if (!autoSpel && lag === 0 && tar.roll !== 'mv') styrd = tar;
+  flyttaBoll(0);
+  läge = 'fast'; väntTid = 0.9;
+  vissla();
+}
+
+function mål(vem) {
+  poäng[vem]++;
+  målLag = vem;
+  läge = 'mål'; väntTid = 2.6; jubel = 2.6;
+  [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => pipa(f, 0.25, 'square', 0.1), i * 90));
+  publikLjud(vem === 0 ? 0.5 : 0.25, 2.8, 1000);
+  vibrera(vem === 0 ? [100, 60, 200] : 150);
+}
+
+function taBollen() {
+  if (boll.ägare) return;
+  if (boll.z > 2.2) return;   // bollen går över huvudet
+  const fart = Math.hypot(boll.vx, boll.vy);
+  let bäst = null, bd = 1e9;
+  for (const s of spelare) {
+    if (s.spärr > 0) continue;
+    if (s.roll === 'mv' && (Math.abs(boll.x - egetMålX(s.lag)) > 16 || fart > 25)) continue;   // hårda skott sköts i målvakt()
+    const d = avst(s, boll);
+    const räck = s.roll === 'mv' ? 1.8 : 1.6;
+    if (d >= räck || d >= bd) continue;
+    // Hårda skott och passningar går ibland förbi en utespelare (bestäms en gång per spelare och spark)
+    if (fart >= 34 && boll.passTill !== s && boll.sparkadAv !== s) {
+      if (boll.kollad.has(s)) continue;
+      boll.kollad.add(s);
+      if (Math.random() > 0.35) continue;
+    }
+    bd = d; bäst = s;
+  }
+  if (bäst) { boll.ägare = bäst; boll.passTill = null; boll.senastLag = bäst.lag; boll.skydd = 0.5; }
+}
+
+function slutet() {
+  läge = 'slut';
+  publikSorl(false);
+  const [a, b] = poäng;
+  const res = a > b ? 'vinst' : a < b ? 'förlust' : 'oavgjort';
+  if (!autoSpel) {
+    if (res === 'vinst') sparat.vinster++; else if (res === 'förlust') sparat.förluster++; else sparat.oavgjort++;
+    localStorage.setItem('superfotboll', JSON.stringify(sparat));
+  }
+  $('slut-rubrik').textContent = res === 'vinst' ? 'Du vann! 🏆' : res === 'förlust' ? 'Du förlorade 😅' : 'Oavgjort! 🤝';
+  $('slut-resultat').textContent = `${a} – ${b}`;
+  $('slut-text').textContent = res === 'vinst' ? (nivåNr < 3 ? 'Testa en svårare nivå!' : 'Du slog Svår! Du är en superstjärna! ⭐') : 'Försök igen!';
+  vissla(true);
+  if (res === 'vinst') publikLjud(0.4, 3, 1000);
+  visaTäcke('slut');
+}
+
+// ===== Menyer =====
+function visaTäcke(id) {
+  for (const t of ['meny', 'paus', 'slut']) $(t).classList.toggle('dold', t !== id);
+  if (id === 'meny') {
+    läge = 'meny';
+    publikSorl(false);
+    $('rekord').textContent = sparat.vinster + sparat.förluster + sparat.oavgjort
+      ? `Dina matcher: ${sparat.vinster} vinster · ${sparat.oavgjort} oavgjorda · ${sparat.förluster} förluster` : '';
+  }
+}
+let förePaus = 'spel';
+function pausa() {
+  if (läge === 'spel' || läge === 'avspark' || läge === 'mål' || läge === 'fast') {
+    förePaus = läge; läge = 'paus'; joy.id = null; joy.x = joy.y = 0; publikSorl(false); visaTäcke('paus');
+  }
+}
+document.querySelectorAll('[data-nivå]').forEach(b => b.onclick = () => {
+  startaLjud();
+  try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {})).catch(() => {}); } catch (e) {}
+  nyMatch(+b.dataset.nivå);
+});
+$('fortsätt').onclick = () => { läge = förePaus; visaTäcke(null); publikSorl(true); };
+$('avsluta').onclick = () => visaTäcke('meny');
+$('igen').onclick = () => nyMatch(nivåNr);
+$('till-meny').onclick = () => visaTäcke('meny');
+document.addEventListener('visibilitychange', () => { if (document.hidden) pausa(); });
+
+// ===== Arenan (ritas en gång och sparas som en bild) =====
+const KANT = 17;                          // så långt utanför planen arenan går
+const REKLAM = ['SUPERFOTBOLL', 'BLIXTLÄSK', 'RAKETPIZZA', 'KORVKIOSKEN', 'MÅLGLASS', 'SNABBA SKOR'];
+let arena = null, publik = null, arenaSkala = 0;
+
+function byggArena() {
+  const kvalitet = Math.min(1.5, devicePixelRatio || 1);
+  let s = skala * kvalitet;
+  const bredd = (L + KANT * 2), höjd = (B + KANT * 2);
+  if (bredd * s > 3200) s = 3200 / bredd;
+  arenaSkala = s;
+  arena = document.createElement('canvas'); arena.width = Math.ceil(bredd * s); arena.height = Math.ceil(höjd * s);
+  publik = document.createElement('canvas'); publik.width = arena.width; publik.height = arena.height;
+  const a = arena.getContext('2d'), p = publik.getContext('2d');
+  const X = x => (x + KANT) * s, Y = y => (y + KANT) * s;
+  let frö = 7;
+  const slump = () => (frö = (frö * 16807) % 2147483647) / 2147483647;
+
+  // Läktare
+  a.fillStyle = '#3a3f47'; a.fillRect(0, 0, arena.width, arena.height);
+  a.strokeStyle = 'rgba(0,0,0,.35)'; a.lineWidth = Math.max(1, s * 0.15);
+  for (let d = 7; d < KANT; d += 1.6) a.strokeRect(X(-d), Y(-d), (L + 2 * d) * s, (B + 2 * d) * s);
+  // Gräs runt planen
+  a.fillStyle = '#25763a'; a.fillRect(X(-5.5), Y(-5.5), (L + 11) * s, (B + 11) * s);
+  // Ränder på planen
+  for (let i = 0; i < 11; i++) {
+    a.fillStyle = i % 2 ? '#2f8a45' : '#349a4c';
+    a.fillRect(X(i * L / 11), Y(0), L / 11 * s + 1, B * s);
+  }
+  // Linjer
+  a.strokeStyle = 'rgba(255,255,255,.9)'; a.lineWidth = Math.max(1.5, s * 0.3);
+  a.strokeRect(X(0), Y(0), L * s, B * s);
+  a.beginPath(); a.moveTo(X(L / 2), Y(0)); a.lineTo(X(L / 2), Y(B)); a.stroke();
+  a.beginPath(); a.arc(X(L / 2), Y(MY), 9 * s, 0, Math.PI * 2); a.stroke();
+  a.fillStyle = '#fff'; a.beginPath(); a.arc(X(L / 2), Y(MY), 0.5 * s, 0, Math.PI * 2); a.fill();
+  for (const x of [0, L]) {
+    const in_ = x === 0 ? 1 : -1;
+    a.strokeStyle = 'rgba(255,255,255,.9)'; a.lineWidth = Math.max(1.5, s * 0.3);
+    a.strokeRect(X(Math.min(x, x + in_ * 16)), Y(MY - 20), 16 * s, 40 * s);   // straffområde
+    a.strokeRect(X(Math.min(x, x + in_ * 6)), Y(MY - 10), 6 * s, 20 * s);     // målområde
+    a.fillStyle = '#fff'; a.beginPath(); a.arc(X(x + in_ * 11), Y(MY), 0.45 * s, 0, Math.PI * 2); a.fill();   // straffpunkt
+    a.beginPath(); a.arc(X(x + in_ * 11), Y(MY), 9 * s, in_ > 0 ? -0.93 : Math.PI - 0.93, in_ > 0 ? 0.93 : Math.PI + 0.93); a.stroke();
+    for (const y of [0, B]) { a.beginPath(); a.arc(X(x), Y(y), 1.2 * s, 0, Math.PI * 2); a.stroke(); }   // hörnbågar
+    // Målet med nät
+    const gx = x === 0 ? -3 : L;
+    a.fillStyle = 'rgba(255,255,255,.15)'; a.fillRect(X(gx), Y(MY - MÅLB / 2), 3 * s, MÅLB * s);
+    a.strokeStyle = 'rgba(255,255,255,.35)'; a.lineWidth = Math.max(1, s * 0.1);
+    for (let n = 0; n <= MÅLB; n += 1) { a.beginPath(); a.moveTo(X(gx), Y(MY - MÅLB / 2 + n)); a.lineTo(X(gx + 3), Y(MY - MÅLB / 2 + n)); a.stroke(); }
+    for (let n = 0; n <= 3; n += 1) { a.beginPath(); a.moveTo(X(gx + n), Y(MY - MÅLB / 2)); a.lineTo(X(gx + n), Y(MY + MÅLB / 2)); a.stroke(); }
+    a.strokeStyle = '#fff'; a.lineWidth = Math.max(2, s * 0.45);
+    a.strokeRect(X(gx), Y(MY - MÅLB / 2), 3 * s, MÅLB * s);
+  }
+  // Reklamskyltar runt planen
+  let nr = 0;
+  const skylt = (x1, y1, x2, y2, vågrät) => {
+    const längd = vågrät ? x2 - x1 : y2 - y1;
+    let pos = 0;
+    while (pos < längd - 0.5) {
+      const bit = Math.min(16, längd - pos);
+      const i = nr++;
+      a.fillStyle = ['#1b4fd8', '#d8261b', '#ffd23f', '#111', '#7b2ff7', '#0e9e6e'][i % 6];
+      const rx = vågrät ? x1 + pos : x1, ry = vågrät ? y1 : y1 + pos;
+      a.fillRect(X(rx), Y(ry), (vågrät ? bit : x2 - x1) * s, (vågrät ? y2 - y1 : bit) * s);
+      a.save();
+      a.translate(X(rx + (vågrät ? bit / 2 : (x2 - x1) / 2)), Y(ry + (vågrät ? (y2 - y1) / 2 : bit / 2)));
+      if (!vågrät) a.rotate(-Math.PI / 2);
+      a.fillStyle = i % 6 === 2 ? '#111' : '#fff';
+      a.font = `bold ${1.0 * s}px sans-serif`; a.textAlign = 'center'; a.textBaseline = 'middle';
+      a.fillText(REKLAM[i % REKLAM.length], 0, 0, bit * s * 0.92);
+      a.restore();
+      pos += bit;
+    }
+  };
+  skylt(-5.5, -6.8, L + 5.5, -5.5, true);
+  skylt(-5.5, B + 5.5, L + 5.5, B + 6.8, true);
+  skylt(-6.8, -5.5, -5.5, MY - MÅLB / 2 - 3, false); skylt(-6.8, MY + MÅLB / 2 + 3, -5.5, B + 5.5, false);
+  skylt(L + 5.5, -5.5, L + 6.8, MY - MÅLB / 2 - 3, false); skylt(L + 5.5, MY + MÅLB / 2 + 3, L + 6.8, B + 5.5, false);
+
+  // Publiken (egen bild så att den kan hoppa när det blir mål)
+  const färger = ['#2f7bff', '#2f7bff', '#2f7bff', '#5aa9ff', '#e8343f', '#ffd23f', '#fff', '#222', '#7ed957', '#ff9f1c'];
+  const person = (x, y) => {
+    p.fillStyle = färger[Math.floor(slump() * färger.length)];
+    p.fillRect(X(x - 0.45), Y(y - 0.2), 0.9 * s, 0.8 * s);
+    p.fillStyle = HUD[Math.floor(slump() * HUD.length)];
+    p.beginPath(); p.arc(X(x), Y(y - 0.5), 0.36 * s, 0, Math.PI * 2); p.fill();
+  };
+  for (let d = 8; d < KANT - 0.5; d += 1.6) {
+    for (let x = -d; x <= L + d; x += 1.25) {
+      if (slump() < 0.9) person(x + (slump() - 0.5) * 0.3, -d + 0.4);
+      if (slump() < 0.9) person(x + (slump() - 0.5) * 0.3, B + d + 0.4);
+    }
+    for (let y = -d + 1.6; y <= B + d - 1.6; y += 1.25) {
+      if (slump() < 0.9) person(-d, y + (slump() - 0.5) * 0.3);
+      if (slump() < 0.9) person(L + d, y + (slump() - 0.5) * 0.3);
+    }
+  }
+}
+
+// ===== Rita =====
+let W = 0, H = 0, skala = 1, ox = 0, oy = 0;
+const ZOOM = 1.55;                       // hur nära kameran är
+const kamera = { x: L / 2, y: MY };
+function storlek() {
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  duk.width = W * dpr; duk.height = H * dpr;
+  duk.style.width = W + 'px'; duk.style.height = H + 'px';
+  pen.setTransform(dpr, 0, 0, dpr, 0, 0);
+  skala = Math.min(W / 109, (H - 34) / 63) * ZOOM;
+  byggArena();
+  flyttaKamera(1);
+}
+addEventListener('resize', storlek);
+const sx = x => ox + x * skala, sy = y => oy + y * skala;
+
+// Kameran följer bollen, men går inte längre än till läktarna
+function flyttaKamera(hur) {
+  const tx = boll.x + (boll.ägare ? boll.ägare.rx * 6 : boll.vx * 0.15), ty = boll.y;
+  kamera.x += (tx - kamera.x) * hur; kamera.y += (ty - kamera.y) * hur;
+  const vw = W / skala, vh = (H - 30) / skala, kant = KANT - 3;
+  const kx = vw >= L + kant * 2 ? L / 2 : klämma(kamera.x, vw / 2 - kant, L - vw / 2 + kant);
+  const ky = vh >= B + kant * 2 ? MY : klämma(kamera.y, vh / 2 - kant, B - vh / 2 + kant);
+  ox = W / 2 - kx * skala; oy = 30 + (H - 30) / 2 - ky * skala;
+}
+
+function ritaArena(tid) {
+  pen.fillStyle = '#3a3f47'; pen.fillRect(0, 0, W, H);
+  const x = sx(-KANT), y = sy(-KANT), w = arena.width / arenaSkala * skala, h = arena.height / arenaSkala * skala;
+  pen.drawImage(arena, x, y, w, h);
+  const hopp = jubel > 0 ? -Math.abs(Math.sin(tid / 90)) * 0.5 * skala : 0;
+  pen.drawImage(publik, x, y + hopp, w, h);
+}
+
+// En spelare som en liten människa: ben, byxor, tröja med nummer, armar och huvud
+function ritaSpelare(s) {
+  const u = skala * 1.3, x = sx(s.x), y = sy(s.y);   // gubbarna ritas lite större än de är, så att de syns bra
+  const v = Math.hypot(s.vx, s.vy);
+  const steg = Math.sin(s.fas) * Math.min(1, v / 5);
+  const mv = s.roll === 'mv';
+  const tröja = mv ? MVTRÖJA[s.lag] : TRÖJA[s.lag];
+  const höft = y - 1.45 * u, axel = y - 2.6 * u;
+  // Skugga
+  pen.fillStyle = 'rgba(0,0,0,.3)';
+  pen.beginPath(); pen.ellipse(x + 0.2 * u, y, 0.95 * u, 0.38 * u, 0, 0, Math.PI * 2); pen.fill();
+  // Gul ring runt den du styr
+  if (s === styrd && !autoSpel) {
+    pen.strokeStyle = '#ffd23f'; pen.lineWidth = Math.max(2, u * 0.25);
+    pen.beginPath(); pen.ellipse(x, y, 1.5 * u, 0.62 * u, 0, 0, Math.PI * 2); pen.stroke();
+    pen.fillStyle = '#ffd23f';   // pil ovanför huvudet
+    pen.beginPath(); pen.moveTo(x, y - 3.85 * u); pen.lineTo(x - 0.5 * u, y - 4.5 * u); pen.lineTo(x + 0.5 * u, y - 4.5 * u); pen.fill();
+  }
+  pen.lineCap = 'round';
+  // Ben (strumpor) och skor
+  pen.lineWidth = 0.34 * u;
+  for (const sida of [-1, 1]) {
+    const knäX = x + sida * 0.24 * u + steg * sida * 0.3 * u, knäY = höft + 0.55 * u;
+    const fx = x + sida * 0.24 * u + steg * sida * 0.55 * u;
+    pen.strokeStyle = s.hud; pen.beginPath(); pen.moveTo(x + sida * 0.24 * u, höft); pen.lineTo(knäX, knäY); pen.stroke();
+    pen.strokeStyle = STRUMPOR[s.lag]; pen.beginPath(); pen.moveTo(knäX, knäY); pen.lineTo(fx, y - 0.12 * u); pen.stroke();
+    pen.fillStyle = '#111'; pen.beginPath(); pen.ellipse(fx + s.rx * 0.12 * u, y - 0.08 * u, 0.24 * u, 0.13 * u, 0, 0, Math.PI * 2); pen.fill();
+  }
+  // Byxor
+  pen.fillStyle = mv ? '#222' : BYXOR[s.lag];
+  pen.fillRect(x - 0.48 * u, höft - 0.35 * u, 0.96 * u, 0.6 * u);
+  // Armar
+  pen.lineWidth = 0.26 * u;
+  for (const sida of [-1, 1]) {
+    const hx = x + sida * 0.68 * u - steg * sida * 0.35 * u, hy = axel + 0.95 * u;
+    const ax = x + sida * 0.5 * u, ay = axel + 0.1 * u, mx = (ax + hx) / 2, my = (ay + hy) / 2;
+    pen.strokeStyle = tröja; pen.beginPath(); pen.moveTo(ax, ay); pen.lineTo(mx, my); pen.stroke();
+    pen.strokeStyle = s.hud; pen.beginPath(); pen.moveTo(mx, my); pen.lineTo(hx, hy); pen.stroke();
+    if (mv) { pen.fillStyle = '#fff'; pen.beginPath(); pen.arc(hx, hy, 0.2 * u, 0, Math.PI * 2); pen.fill(); }   // handskar
+  }
+  // Tröja med nummer
+  pen.fillStyle = tröja;
+  pen.beginPath();
+  if (pen.roundRect) pen.roundRect(x - 0.55 * u, axel, 1.1 * u, höft - axel - 0.2 * u, 0.25 * u); else pen.rect(x - 0.55 * u, axel, 1.1 * u, höft - axel - 0.2 * u);
+  pen.fill();
+  pen.fillStyle = '#fff'; pen.font = `bold ${Math.max(7, 0.62 * u)}px sans-serif`;
+  pen.textAlign = 'center'; pen.textBaseline = 'middle';
+  pen.fillText(s.nr, x, axel + 0.5 * u);
+  // Huvud och hår
+  pen.fillStyle = s.hud; pen.beginPath(); pen.arc(x, axel - 0.45 * u, 0.42 * u, 0, Math.PI * 2); pen.fill();
+  pen.fillStyle = s.hår; pen.beginPath(); pen.arc(x, axel - 0.5 * u, 0.43 * u, Math.PI * 1.05, Math.PI * 1.95); pen.fill();
+}
+
+function ritaBoll() {
+  const r = 0.65 * skala, x = sx(boll.x), y = sy(boll.y), z = boll.z * skala;
+  pen.fillStyle = 'rgba(0,0,0,.3)';
+  pen.beginPath(); pen.ellipse(x + z * 0.15, y, r * (1 - Math.min(0.4, boll.z * 0.08)), r * 0.45, 0, 0, Math.PI * 2); pen.fill();
+  const by = y - r - z;
+  pen.beginPath(); pen.arc(x, by, r, 0, Math.PI * 2); pen.fillStyle = '#fff'; pen.fill();
+  pen.strokeStyle = '#333'; pen.lineWidth = 1; pen.stroke();
+  pen.beginPath(); pen.arc(x, by, r * 0.38, 0, Math.PI * 2); pen.fillStyle = '#222'; pen.fill();
+}
+
+function ritaTavla() {
+  const min = Math.floor(Math.ceil(klocka) / 60), sek = Math.ceil(klocka) % 60;
+  const bw = 250, bx = W / 2 - bw / 2;
+  pen.fillStyle = 'rgba(0,0,0,.65)';
+  pen.beginPath(); pen.roundRect ? pen.roundRect(bx, 3, bw, 26, 10) : pen.rect(bx, 3, bw, 26); pen.fill();
+  pen.textBaseline = 'middle'; pen.font = 'bold 16px sans-serif';
+  pen.fillStyle = LAGFÄRG[0]; pen.fillRect(bx + 8, 9, 6, 14);
+  pen.fillStyle = '#fff'; pen.textAlign = 'left'; pen.fillText('BLÅ', bx + 18, 16.5);
+  pen.textAlign = 'center'; pen.fillText(`${poäng[0]} – ${poäng[1]}`, bx + 100, 16.5);
+  pen.textAlign = 'right'; pen.fillText('RÖD', bx + 166, 16.5);
+  pen.fillStyle = LAGFÄRG[1]; pen.fillRect(bx + 170, 9, 6, 14);
+  pen.fillStyle = '#ffd23f'; pen.textAlign = 'center'; pen.fillText(`${min}:${String(sek).padStart(2, '0')}`, bx + 213, 16.5);
+  // Paus-knapp
+  pen.fillStyle = 'rgba(0,0,0,.5)'; pen.beginPath(); pen.arc(30, 26, 18, 0, Math.PI * 2); pen.fill();
+  pen.fillStyle = '#fff'; pen.fillRect(24, 19, 4, 14); pen.fillRect(32, 19, 4, 14);
+}
+
+// Liten karta uppe till höger som visar hela planen
+function ritaKarta() {
+  const kw = Math.min(120, W * 0.16), kh = kw * B / L, kx = W - kw - 10, ky = 6;
+  pen.fillStyle = 'rgba(20,80,40,.75)'; pen.fillRect(kx - 3, ky - 3, kw + 6, kh + 6);
+  pen.strokeStyle = 'rgba(255,255,255,.6)'; pen.lineWidth = 1; pen.strokeRect(kx, ky, kw, kh);
+  pen.beginPath(); pen.moveTo(kx + kw / 2, ky); pen.lineTo(kx + kw / 2, ky + kh); pen.stroke();
+  for (const s of spelare) {
+    pen.beginPath(); pen.arc(kx + s.x / L * kw, ky + s.y / B * kh, s === styrd && !autoSpel ? 3.2 : 2.2, 0, Math.PI * 2);
+    pen.fillStyle = s === styrd && !autoSpel ? '#ffd23f' : LAGFÄRG[s.lag]; pen.fill();
+  }
+  pen.beginPath(); pen.arc(kx + klämma(boll.x, 0, L) / L * kw, ky + klämma(boll.y, 0, B) / B * kh, 2, 0, Math.PI * 2); pen.fillStyle = '#fff'; pen.fill();
+}
+
+function ritaKontroller() {
+  if (autoSpel) return;
+  const k = knappPlats();
+  if (joy.id !== null) {
+    const max = Math.min(H * 0.12, 55);
+    pen.beginPath(); pen.arc(joy.sx, joy.sy, max, 0, Math.PI * 2);
+    pen.fillStyle = 'rgba(255,255,255,.15)'; pen.fill(); pen.strokeStyle = 'rgba(255,255,255,.4)'; pen.lineWidth = 2; pen.stroke();
+    pen.beginPath(); pen.arc(joy.sx + joy.x * max, joy.sy + joy.y * max, max * 0.45, 0, Math.PI * 2);
+    pen.fillStyle = 'rgba(255,255,255,.55)'; pen.fill();
+  } else {
+    pen.fillStyle = 'rgba(255,255,255,.45)'; pen.font = '13px sans-serif'; pen.textAlign = 'left'; pen.textBaseline = 'middle';
+    pen.fillText('🕹️ Dra här för att springa', 14, H - 16);
+  }
+  const med = harBollen();
+  const runda = (b, text, färg, laddning) => {
+    pen.beginPath(); pen.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    pen.fillStyle = färg; pen.fill();
+    pen.strokeStyle = 'rgba(255,255,255,.7)'; pen.lineWidth = 2; pen.stroke();
+    if (laddning) {
+      pen.beginPath(); pen.arc(b.x, b.y, b.r + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * laddning);
+      pen.strokeStyle = laddning >= 1 ? '#ff4d5e' : '#ffd23f'; pen.lineWidth = 6; pen.stroke();
+    }
+    pen.fillStyle = '#fff'; pen.font = `bold ${Math.round(b.r * 0.34)}px sans-serif`;
+    pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.fillText(text, b.x, b.y);
+  };
+  const ladd = knapp.skjut.id !== null && med && !styrd.fast ? Math.min(1, knapp.skjut.tid / 0.7) : 0;
+  const skjutText = !med ? 'TACKLA' : styrd.fast ? (fastText === 'Hörna!' ? 'SLÅ IN' : 'KASTA') : 'SKJUT';
+  runda(k.skjut, skjutText, med ? 'rgba(220,50,60,.55)' : 'rgba(255,140,0,.5)', ladd);
+  runda(k.passa, med ? 'PASSA' : 'BYT', 'rgba(40,110,255,.5)', 0);
+}
+
+function ritaMeddelande() {
+  let text = null, färg = '#fff';
+  if (läge === 'mål') { text = målLag === 0 ? 'MÅÅÅL! ⚽🎉' : 'Mål för Röda Raketerna'; if (målLag === 0) färg = '#ffd23f'; }
+  if (läge === 'avspark') text = 'Avspark!';
+  if (läge === 'fast') text = fastText;
+  if (!text) return;
+  pen.font = `900 ${Math.round(H * (läge === 'fast' ? 0.075 : 0.1))}px sans-serif`; pen.textAlign = 'center'; pen.textBaseline = 'middle';
+  pen.lineWidth = 8; pen.strokeStyle = 'rgba(0,0,0,.6)'; pen.strokeText(text, W / 2, H * 0.42);
+  pen.fillStyle = färg; pen.fillText(text, W / 2, H * 0.42);
+}
+
+function rita(tid = 0) {
+  flyttaKamera(0.08);
+  ritaArena(tid);
+  // Rita det som är längst upp först, så att det som är närmare hamnar framför
+  const saker = [...spelare, boll].sort((a, b) => a.y - b.y);
+  const vx = W / skala + 8, kx = (W / 2 - ox) / skala;
+  for (const s of saker) {
+    if (Math.abs(s.x - kx) > vx / 2) continue;   // utanför skärmen
+    if (s === boll) ritaBoll(); else ritaSpelare(s);
+  }
+  ritaTavla();
+  ritaKarta();
+  ritaKontroller();
+  ritaMeddelande();
+}
+
+// ===== Huvudloopen =====
+let förra = 0, rest = 0;
+function loop(nu) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (nu - förra) / 1000 || 0); förra = nu;
+  rest += dt;
+  while (rest >= STEG) { tick(STEG); rest -= STEG; }
+  rita(nu);
+}
+
+skapaLag();
+storlek();
+visaTäcke('meny');
+requestAnimationFrame(loop);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

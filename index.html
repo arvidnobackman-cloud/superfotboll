@@ -16,7 +16,9 @@
   html, body { margin: 0; height: 100%; background: #10301b; overflow: hidden; color: #fff;
     font-family: system-ui, -apple-system, Roboto, sans-serif;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  canvas { display: block; touch-action: none; }
+  canvas { display: block; touch-action: none; position: fixed; left: 0; top: 0; }
+  #värld { z-index: 0; } #plan { z-index: 1; }
+  .länk { color: #b9e6c9; font-size: 15px; margin-top: 12px; }
   .täcke { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
     background: rgba(5, 25, 12, .82); text-align: center; z-index: 5; padding: 16px; }
   .dold { display: none !important; }
@@ -36,6 +38,7 @@
 </style>
 </head>
 <body>
+<canvas id="värld"></canvas>
 <canvas id="plan"></canvas>
 
 <div class="täcke" id="meny">
@@ -48,6 +51,7 @@
   </div>
   <div class="liten" id="rekord"></div>
   <div class="liten">Vänster tumme: spring 🕹️ · Höger tumme: skjut och passa</div>
+  <a class="länk" href="2d.html">Spela i 2D i stället</a>
 </div>
 
 <div class="täcke dold" id="paus">
@@ -698,200 +702,22 @@ $('igen').onclick = () => nyMatch(nivåNr);
 $('till-meny').onclick = () => visaTäcke('meny');
 document.addEventListener('visibilitychange', () => { if (document.hidden) pausa(); });
 
-// ===== Arenan (ritas en gång och sparas som en bild) =====
-const KANT = 17;                          // så långt utanför planen arenan går
-const REKLAM = ['SUPERFOTBOLL', 'BLIXTLÄSK', 'RAKETPIZZA', 'KORVKIOSKEN', 'MÅLGLASS', 'SNABBA SKOR'];
-let arena = null, publik = null, arenaSkala = 0;
-
-function byggArena() {
-  const kvalitet = Math.min(1.5, devicePixelRatio || 1);
-  let s = skala * kvalitet;
-  const bredd = (L + KANT * 2), höjd = (B + KANT * 2);
-  if (bredd * s > 3200) s = 3200 / bredd;
-  arenaSkala = s;
-  arena = document.createElement('canvas'); arena.width = Math.ceil(bredd * s); arena.height = Math.ceil(höjd * s);
-  publik = document.createElement('canvas'); publik.width = arena.width; publik.height = arena.height;
-  const a = arena.getContext('2d'), p = publik.getContext('2d');
-  const X = x => (x + KANT) * s, Y = y => (y + KANT) * s;
-  let frö = 7;
-  const slump = () => (frö = (frö * 16807) % 2147483647) / 2147483647;
-
-  // Läktare
-  a.fillStyle = '#3a3f47'; a.fillRect(0, 0, arena.width, arena.height);
-  a.strokeStyle = 'rgba(0,0,0,.35)'; a.lineWidth = Math.max(1, s * 0.15);
-  for (let d = 7; d < KANT; d += 1.6) a.strokeRect(X(-d), Y(-d), (L + 2 * d) * s, (B + 2 * d) * s);
-  // Gräs runt planen
-  a.fillStyle = '#25763a'; a.fillRect(X(-5.5), Y(-5.5), (L + 11) * s, (B + 11) * s);
-  // Ränder på planen
-  for (let i = 0; i < 11; i++) {
-    a.fillStyle = i % 2 ? '#2f8a45' : '#349a4c';
-    a.fillRect(X(i * L / 11), Y(0), L / 11 * s + 1, B * s);
-  }
-  // Linjer
-  a.strokeStyle = 'rgba(255,255,255,.9)'; a.lineWidth = Math.max(1.5, s * 0.3);
-  a.strokeRect(X(0), Y(0), L * s, B * s);
-  a.beginPath(); a.moveTo(X(L / 2), Y(0)); a.lineTo(X(L / 2), Y(B)); a.stroke();
-  a.beginPath(); a.arc(X(L / 2), Y(MY), 9 * s, 0, Math.PI * 2); a.stroke();
-  a.fillStyle = '#fff'; a.beginPath(); a.arc(X(L / 2), Y(MY), 0.5 * s, 0, Math.PI * 2); a.fill();
-  for (const x of [0, L]) {
-    const in_ = x === 0 ? 1 : -1;
-    a.strokeStyle = 'rgba(255,255,255,.9)'; a.lineWidth = Math.max(1.5, s * 0.3);
-    a.strokeRect(X(Math.min(x, x + in_ * 16)), Y(MY - 20), 16 * s, 40 * s);   // straffområde
-    a.strokeRect(X(Math.min(x, x + in_ * 6)), Y(MY - 10), 6 * s, 20 * s);     // målområde
-    a.fillStyle = '#fff'; a.beginPath(); a.arc(X(x + in_ * 11), Y(MY), 0.45 * s, 0, Math.PI * 2); a.fill();   // straffpunkt
-    a.beginPath(); a.arc(X(x + in_ * 11), Y(MY), 9 * s, in_ > 0 ? -0.93 : Math.PI - 0.93, in_ > 0 ? 0.93 : Math.PI + 0.93); a.stroke();
-    for (const y of [0, B]) { a.beginPath(); a.arc(X(x), Y(y), 1.2 * s, 0, Math.PI * 2); a.stroke(); }   // hörnbågar
-    // Målet med nät
-    const gx = x === 0 ? -3 : L;
-    a.fillStyle = 'rgba(255,255,255,.15)'; a.fillRect(X(gx), Y(MY - MÅLB / 2), 3 * s, MÅLB * s);
-    a.strokeStyle = 'rgba(255,255,255,.35)'; a.lineWidth = Math.max(1, s * 0.1);
-    for (let n = 0; n <= MÅLB; n += 1) { a.beginPath(); a.moveTo(X(gx), Y(MY - MÅLB / 2 + n)); a.lineTo(X(gx + 3), Y(MY - MÅLB / 2 + n)); a.stroke(); }
-    for (let n = 0; n <= 3; n += 1) { a.beginPath(); a.moveTo(X(gx + n), Y(MY - MÅLB / 2)); a.lineTo(X(gx + n), Y(MY + MÅLB / 2)); a.stroke(); }
-    a.strokeStyle = '#fff'; a.lineWidth = Math.max(2, s * 0.45);
-    a.strokeRect(X(gx), Y(MY - MÅLB / 2), 3 * s, MÅLB * s);
-  }
-  // Reklamskyltar runt planen
-  let nr = 0;
-  const skylt = (x1, y1, x2, y2, vågrät) => {
-    const längd = vågrät ? x2 - x1 : y2 - y1;
-    let pos = 0;
-    while (pos < längd - 0.5) {
-      const bit = Math.min(16, längd - pos);
-      const i = nr++;
-      a.fillStyle = ['#1b4fd8', '#d8261b', '#ffd23f', '#111', '#7b2ff7', '#0e9e6e'][i % 6];
-      const rx = vågrät ? x1 + pos : x1, ry = vågrät ? y1 : y1 + pos;
-      a.fillRect(X(rx), Y(ry), (vågrät ? bit : x2 - x1) * s, (vågrät ? y2 - y1 : bit) * s);
-      a.save();
-      a.translate(X(rx + (vågrät ? bit / 2 : (x2 - x1) / 2)), Y(ry + (vågrät ? (y2 - y1) / 2 : bit / 2)));
-      if (!vågrät) a.rotate(-Math.PI / 2);
-      a.fillStyle = i % 6 === 2 ? '#111' : '#fff';
-      a.font = `bold ${1.0 * s}px sans-serif`; a.textAlign = 'center'; a.textBaseline = 'middle';
-      a.fillText(REKLAM[i % REKLAM.length], 0, 0, bit * s * 0.92);
-      a.restore();
-      pos += bit;
-    }
-  };
-  skylt(-5.5, -6.8, L + 5.5, -5.5, true);
-  skylt(-5.5, B + 5.5, L + 5.5, B + 6.8, true);
-  skylt(-6.8, -5.5, -5.5, MY - MÅLB / 2 - 3, false); skylt(-6.8, MY + MÅLB / 2 + 3, -5.5, B + 5.5, false);
-  skylt(L + 5.5, -5.5, L + 6.8, MY - MÅLB / 2 - 3, false); skylt(L + 5.5, MY + MÅLB / 2 + 3, L + 6.8, B + 5.5, false);
-
-  // Publiken (egen bild så att den kan hoppa när det blir mål)
-  const färger = ['#2f7bff', '#2f7bff', '#2f7bff', '#5aa9ff', '#e8343f', '#ffd23f', '#fff', '#222', '#7ed957', '#ff9f1c'];
-  const person = (x, y) => {
-    p.fillStyle = färger[Math.floor(slump() * färger.length)];
-    p.fillRect(X(x - 0.45), Y(y - 0.2), 0.9 * s, 0.8 * s);
-    p.fillStyle = HUD[Math.floor(slump() * HUD.length)];
-    p.beginPath(); p.arc(X(x), Y(y - 0.5), 0.36 * s, 0, Math.PI * 2); p.fill();
-  };
-  for (let d = 8; d < KANT - 0.5; d += 1.6) {
-    for (let x = -d; x <= L + d; x += 1.25) {
-      if (slump() < 0.9) person(x + (slump() - 0.5) * 0.3, -d + 0.4);
-      if (slump() < 0.9) person(x + (slump() - 0.5) * 0.3, B + d + 0.4);
-    }
-    for (let y = -d + 1.6; y <= B + d - 1.6; y += 1.25) {
-      if (slump() < 0.9) person(-d, y + (slump() - 0.5) * 0.3);
-      if (slump() < 0.9) person(L + d, y + (slump() - 0.5) * 0.3);
-    }
-  }
-}
-
 // ===== Rita =====
-let W = 0, H = 0, skala = 1, ox = 0, oy = 0;
-const ZOOM = 1.55;                       // hur nära kameran är
-const kamera = { x: L / 2, y: MY };
+// 3D-världen ritas av koden längst ner (Three.js). Här ritas bara siffror, knappar och karta ovanpå.
+let W = 0, H = 0;
+const kamera = { x: L / 2, y: MY };   // dit kameran tittar – den följer bollen
 function storlek() {
   const dpr = Math.min(2, devicePixelRatio || 1);
   W = innerWidth; H = innerHeight;
   duk.width = W * dpr; duk.height = H * dpr;
   duk.style.width = W + 'px'; duk.style.height = H + 'px';
   pen.setTransform(dpr, 0, 0, dpr, 0, 0);
-  skala = Math.min(W / 109, (H - 34) / 63) * ZOOM;
-  byggArena();
-  flyttaKamera(1);
+  if (window.storlek3D) window.storlek3D(W, H);
 }
 addEventListener('resize', storlek);
-const sx = x => ox + x * skala, sy = y => oy + y * skala;
-
-// Kameran följer bollen, men går inte längre än till läktarna
 function flyttaKamera(hur) {
-  const tx = boll.x + (boll.ägare ? boll.ägare.rx * 6 : boll.vx * 0.15), ty = boll.y;
+  const tx = boll.x + (boll.ägare ? boll.ägare.rx * 5 : boll.vx * 0.15), ty = boll.y;
   kamera.x += (tx - kamera.x) * hur; kamera.y += (ty - kamera.y) * hur;
-  const vw = W / skala, vh = (H - 30) / skala, kant = KANT - 3;
-  const kx = vw >= L + kant * 2 ? L / 2 : klämma(kamera.x, vw / 2 - kant, L - vw / 2 + kant);
-  const ky = vh >= B + kant * 2 ? MY : klämma(kamera.y, vh / 2 - kant, B - vh / 2 + kant);
-  ox = W / 2 - kx * skala; oy = 30 + (H - 30) / 2 - ky * skala;
-}
-
-function ritaArena(tid) {
-  pen.fillStyle = '#3a3f47'; pen.fillRect(0, 0, W, H);
-  const x = sx(-KANT), y = sy(-KANT), w = arena.width / arenaSkala * skala, h = arena.height / arenaSkala * skala;
-  pen.drawImage(arena, x, y, w, h);
-  const hopp = jubel > 0 ? -Math.abs(Math.sin(tid / 90)) * 0.5 * skala : 0;
-  pen.drawImage(publik, x, y + hopp, w, h);
-}
-
-// En spelare som en liten människa: ben, byxor, tröja med nummer, armar och huvud
-function ritaSpelare(s) {
-  const u = skala * 1.3, x = sx(s.x), y = sy(s.y);   // gubbarna ritas lite större än de är, så att de syns bra
-  const v = Math.hypot(s.vx, s.vy);
-  const steg = Math.sin(s.fas) * Math.min(1, v / 5);
-  const mv = s.roll === 'mv';
-  const tröja = mv ? MVTRÖJA[s.lag] : TRÖJA[s.lag];
-  const höft = y - 1.45 * u, axel = y - 2.6 * u;
-  // Skugga
-  pen.fillStyle = 'rgba(0,0,0,.3)';
-  pen.beginPath(); pen.ellipse(x + 0.2 * u, y, 0.95 * u, 0.38 * u, 0, 0, Math.PI * 2); pen.fill();
-  // Gul ring runt den du styr
-  if (s === styrd && !autoSpel) {
-    pen.strokeStyle = '#ffd23f'; pen.lineWidth = Math.max(2, u * 0.25);
-    pen.beginPath(); pen.ellipse(x, y, 1.5 * u, 0.62 * u, 0, 0, Math.PI * 2); pen.stroke();
-    pen.fillStyle = '#ffd23f';   // pil ovanför huvudet
-    pen.beginPath(); pen.moveTo(x, y - 3.85 * u); pen.lineTo(x - 0.5 * u, y - 4.5 * u); pen.lineTo(x + 0.5 * u, y - 4.5 * u); pen.fill();
-  }
-  pen.lineCap = 'round';
-  // Ben (strumpor) och skor
-  pen.lineWidth = 0.34 * u;
-  for (const sida of [-1, 1]) {
-    const knäX = x + sida * 0.24 * u + steg * sida * 0.3 * u, knäY = höft + 0.55 * u;
-    const fx = x + sida * 0.24 * u + steg * sida * 0.55 * u;
-    pen.strokeStyle = s.hud; pen.beginPath(); pen.moveTo(x + sida * 0.24 * u, höft); pen.lineTo(knäX, knäY); pen.stroke();
-    pen.strokeStyle = STRUMPOR[s.lag]; pen.beginPath(); pen.moveTo(knäX, knäY); pen.lineTo(fx, y - 0.12 * u); pen.stroke();
-    pen.fillStyle = '#111'; pen.beginPath(); pen.ellipse(fx + s.rx * 0.12 * u, y - 0.08 * u, 0.24 * u, 0.13 * u, 0, 0, Math.PI * 2); pen.fill();
-  }
-  // Byxor
-  pen.fillStyle = mv ? '#222' : BYXOR[s.lag];
-  pen.fillRect(x - 0.48 * u, höft - 0.35 * u, 0.96 * u, 0.6 * u);
-  // Armar
-  pen.lineWidth = 0.26 * u;
-  for (const sida of [-1, 1]) {
-    const hx = x + sida * 0.68 * u - steg * sida * 0.35 * u, hy = axel + 0.95 * u;
-    const ax = x + sida * 0.5 * u, ay = axel + 0.1 * u, mx = (ax + hx) / 2, my = (ay + hy) / 2;
-    pen.strokeStyle = tröja; pen.beginPath(); pen.moveTo(ax, ay); pen.lineTo(mx, my); pen.stroke();
-    pen.strokeStyle = s.hud; pen.beginPath(); pen.moveTo(mx, my); pen.lineTo(hx, hy); pen.stroke();
-    if (mv) { pen.fillStyle = '#fff'; pen.beginPath(); pen.arc(hx, hy, 0.2 * u, 0, Math.PI * 2); pen.fill(); }   // handskar
-  }
-  // Tröja med nummer
-  pen.fillStyle = tröja;
-  pen.beginPath();
-  if (pen.roundRect) pen.roundRect(x - 0.55 * u, axel, 1.1 * u, höft - axel - 0.2 * u, 0.25 * u); else pen.rect(x - 0.55 * u, axel, 1.1 * u, höft - axel - 0.2 * u);
-  pen.fill();
-  pen.fillStyle = '#fff'; pen.font = `bold ${Math.max(7, 0.62 * u)}px sans-serif`;
-  pen.textAlign = 'center'; pen.textBaseline = 'middle';
-  pen.fillText(s.nr, x, axel + 0.5 * u);
-  // Huvud och hår
-  pen.fillStyle = s.hud; pen.beginPath(); pen.arc(x, axel - 0.45 * u, 0.42 * u, 0, Math.PI * 2); pen.fill();
-  pen.fillStyle = s.hår; pen.beginPath(); pen.arc(x, axel - 0.5 * u, 0.43 * u, Math.PI * 1.05, Math.PI * 1.95); pen.fill();
-}
-
-function ritaBoll() {
-  const r = 0.65 * skala, x = sx(boll.x), y = sy(boll.y), z = boll.z * skala;
-  pen.fillStyle = 'rgba(0,0,0,.3)';
-  pen.beginPath(); pen.ellipse(x + z * 0.15, y, r * (1 - Math.min(0.4, boll.z * 0.08)), r * 0.45, 0, 0, Math.PI * 2); pen.fill();
-  const by = y - r - z;
-  pen.beginPath(); pen.arc(x, by, r, 0, Math.PI * 2); pen.fillStyle = '#fff'; pen.fill();
-  pen.strokeStyle = '#333'; pen.lineWidth = 1; pen.stroke();
-  pen.beginPath(); pen.arc(x, by, r * 0.38, 0, Math.PI * 2); pen.fillStyle = '#222'; pen.fill();
 }
 
 function ritaTavla() {
@@ -966,15 +792,17 @@ function ritaMeddelande() {
   pen.fillStyle = färg; pen.fillText(text, W / 2, H * 0.42);
 }
 
+
+let laddStart = performance.now();
 function rita(tid = 0) {
-  flyttaKamera(0.08);
-  ritaArena(tid);
-  // Rita det som är längst upp först, så att det som är närmare hamnar framför
-  const saker = [...spelare, boll].sort((a, b) => a.y - b.y);
-  const vx = W / skala + 8, kx = (W / 2 - ox) / skala;
-  for (const s of saker) {
-    if (Math.abs(s.x - kx) > vx / 2) continue;   // utanför skärmen
-    if (s === boll) ritaBoll(); else ritaSpelare(s);
+  flyttaKamera(0.06);
+  pen.clearRect(0, 0, W, H);
+  if (window.rita3D) window.rita3D(tid);
+  else {
+    pen.fillStyle = '#10301b'; pen.fillRect(0, 0, W, H);
+    pen.fillStyle = '#fff'; pen.font = 'bold 22px sans-serif'; pen.textAlign = 'center'; pen.textBaseline = 'middle';
+    const fel = performance.now() - laddStart > 12000 || window.fel3D;
+    pen.fillText(fel ? '3D gick inte att ladda 😕 – tryck Paus och Avsluta, välj sedan "Spela i 2D"' : 'Laddar 3D-arenan… ⚽', W / 2, H / 2);
   }
   ritaTavla();
   ritaKarta();
@@ -998,5 +826,6 @@ visaTäcke('meny');
 requestAnimationFrame(loop);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 </script>
+<script type="module" src="3d.js" onerror="window.fel3D = true"></script>
 </body>
 </html>
